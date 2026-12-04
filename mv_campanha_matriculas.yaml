@@ -1,0 +1,96 @@
+version: 1.1
+comment: >-
+  Camada semântica da campanha de matrículas da Rede Aurora (rede de escolas fictícia).
+  Uma linha por evento: LEAD, MATRICULA ou PEDIDO de material didático.
+  Use ano_letivo para filtrar campanhas: a campanha N vai de agosto de N-1 a fevereiro de N.
+
+source: |
+  SELECT 'LEAD' AS tipo_evento, l.id_camp, l.id_unid, l.cd_seg, l.cd_canal,
+         l.dt_lead AS dt_evento, CAST(NULL AS STRING) AS tp_mat,
+         CAST(NULL AS STRING) AS st_ped, CAST(NULL AS DECIMAL(12,2)) AS vl_ped
+  FROM <catalogo>.aurora_bruto.tb_lead l
+  UNION ALL
+  SELECT 'MATRICULA', m.id_camp, m.id_unid, m.cd_seg, l.cd_canal,
+         m.dt_mat, m.tp_mat, CAST(NULL AS STRING), CAST(NULL AS DECIMAL(12,2))
+  FROM <catalogo>.aurora_bruto.tb_matricula m
+  LEFT JOIN <catalogo>.aurora_bruto.tb_lead l ON m.id_lead = l.id_lead
+  UNION ALL
+  SELECT 'PEDIDO', m.id_camp, p.id_unid, m.cd_seg, l.cd_canal,
+         p.dt_ped, m.tp_mat, p.st_ped, p.vl_ped
+  FROM <catalogo>.aurora_bruto.tb_pedido_mat p
+  JOIN <catalogo>.aurora_bruto.tb_matricula m ON p.id_mat = m.id_mat
+  LEFT JOIN <catalogo>.aurora_bruto.tb_lead l ON m.id_lead = l.id_lead
+
+joins:
+  - name: unidade
+    source: <catalogo>.aurora_bruto.tb_unidade
+    'on': source.id_unid = unidade.id_unid
+  - name: campanha
+    source: <catalogo>.aurora_bruto.tb_campanha
+    'on': source.id_camp = campanha.id_camp
+
+fields:
+  - name: ano_letivo
+    expr: campanha.ano_ref
+    display_name: Ano letivo da campanha
+    comment: "Ano letivo da campanha. A campanha 2027 vai de 01/08/2026 a 28/02/2027. Nunca filtre campanhas pelo ano da data."
+    synonyms: ["campanha", "ano da campanha", "ciclo de matrículas", "ano letivo"]
+  - name: nome_campanha
+    expr: campanha.ds_camp
+    display_name: Campanha
+  - name: unidade
+    expr: unidade.nm_unid
+    display_name: Unidade
+    synonyms: ["escola", "colégio", "filial", "unidade escolar"]
+  - name: cidade
+    expr: unidade.nm_cidade
+    display_name: Cidade
+  - name: segmento
+    expr: "CASE cd_seg WHEN 'EI' THEN 'Educação Infantil' WHEN 'EF1' THEN 'Fundamental I' WHEN 'EF2' THEN 'Fundamental II' WHEN 'EM' THEN 'Ensino Médio' END"
+    display_name: Segmento
+    synonyms: ["etapa", "nível de ensino", "série"]
+  - name: canal
+    expr: "CASE cd_canal WHEN 'SITE' THEN 'Site' WHEN 'INDICACAO' THEN 'Indicação' WHEN 'EVENTO' THEN 'Evento' WHEN 'REDES' THEN 'Redes sociais' ELSE 'Sem lead (rematrícula)' END"
+    display_name: Canal de captação
+    comment: "Canal de origem do lead. Rematrículas não têm lead."
+    synonyms: ["origem", "canal", "fonte do lead"]
+  - name: mes_evento
+    expr: "DATE_TRUNC('MONTH', dt_evento)"
+    display_name: Mês do evento
+    synonyms: ["mês", "período"]
+
+measures:
+  - name: leads
+    expr: "COUNT(1) FILTER (WHERE tipo_evento = 'LEAD')"
+    display_name: Leads
+    comment: "Interessados captados na campanha."
+    synonyms: ["interessados", "contatos", "inscritos"]
+  - name: matriculas_novas
+    expr: "COUNT(1) FILTER (WHERE tipo_evento = 'MATRICULA' AND tp_mat = 'N')"
+    display_name: Matrículas novas
+    comment: "Alunos novos matriculados. Exclui rematrículas. É o que o negócio chama de 'matrícula' na campanha."
+    synonyms: ["matrículas", "alunos novos", "captação", "novos alunos"]
+  - name: rematriculas
+    expr: "COUNT(1) FILTER (WHERE tipo_evento = 'MATRICULA' AND tp_mat = 'R')"
+    display_name: Rematrículas
+    comment: "Alunos da casa que renovaram. Só use quando a pergunta pedir rematrícula explicitamente."
+    synonyms: ["renovações", "alunos que renovaram"]
+  - name: conversao
+    expr: "COUNT(1) FILTER (WHERE tipo_evento = 'MATRICULA' AND tp_mat = 'N') / NULLIF(COUNT(1) FILTER (WHERE tipo_evento = 'LEAD'), 0)"
+    display_name: Conversão da campanha
+    comment: "Matrículas novas ÷ leads. Fração entre 0 e 1; mostre em %."
+    synonyms: ["taxa de conversão", "conversão", "lead para matrícula"]
+  - name: receita_material_faturada
+    expr: "SUM(vl_ped) FILTER (WHERE tipo_evento = 'PEDIDO' AND st_ped = 'F')"
+    display_name: Receita de material (faturada)
+    comment: "Venda de material didático: só pedidos faturados. Cancelados (C) e estornados (E) não contam."
+    synonyms: ["venda de material", "material vendido", "faturamento de material"]
+  - name: receita_material_novos
+    expr: "SUM(vl_ped) FILTER (WHERE tipo_evento = 'PEDIDO' AND st_ped = 'F' AND tp_mat = 'N')"
+    display_name: Receita de material de alunos novos
+    comment: "Venda faturada de material para alunos novos."
+  - name: material_por_aluno_novo
+    expr: "SUM(vl_ped) FILTER (WHERE tipo_evento = 'PEDIDO' AND st_ped = 'F' AND tp_mat = 'N') / NULLIF(COUNT(1) FILTER (WHERE tipo_evento = 'MATRICULA' AND tp_mat = 'N'), 0)"
+    display_name: Material por aluno novo (R$)
+    comment: "Receita faturada de material de alunos novos ÷ matrículas novas."
+    synonyms: ["ticket de material", "material por aluno", "venda por aluno novo"]
